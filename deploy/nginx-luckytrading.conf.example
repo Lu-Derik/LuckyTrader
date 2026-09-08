@@ -1,0 +1,50 @@
+# Template for /etc/nginx/sites-available/luckytrading on the production server.
+# This file is NOT read at runtime -- it's a starting point. Copy it to the server,
+# replace your-domain.example.com with your real domain, then run:
+#   certbot --nginx -d your-domain.example.com
+# which rewrites the file in place to add the certbot-managed HTTPS/redirect blocks
+# shown here (they were generated, not hand-written -- see the "managed by Certbot"
+# comments). After that, keep this template in the repo as-is; copy the server's
+# real, certbot-modified config back here manually only if you want a local record
+# of it, with the real domain redacted again first.
+
+server {
+    server_name your-domain.example.com;
+
+    root /opt/luckytrading/frontend/dist;
+    index index.html;
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location / {
+        try_files $uri /index.html;
+    }
+
+    # --- everything below this line is added automatically by:
+    #       certbot --nginx -d your-domain.example.com
+    #     don't write it by hand; run certbot instead and let it edit the file ---
+    listen [::]:443 ssl ipv6only=on; # managed by Certbot
+    listen 443 ssl; # managed by Certbot
+    ssl_certificate /etc/letsencrypt/live/your-domain.example.com/fullchain.pem; # managed by Certbot
+    ssl_certificate_key /etc/letsencrypt/live/your-domain.example.com/privkey.pem; # managed by Certbot
+    include /etc/letsencrypt/options-ssl-nginx.conf; # managed by Certbot
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem; # managed by Certbot
+}
+
+server {
+    if ($host = your-domain.example.com) {
+        return 301 https://$host$request_uri;
+    } # managed by Certbot
+
+    listen 80;
+    listen [::]:80;
+    server_name your-domain.example.com;
+    return 404; # managed by Certbot
+}

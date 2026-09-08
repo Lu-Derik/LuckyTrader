@@ -1,0 +1,10 @@
+# Deploy target configuration -- copy this file to config.sh (gitignored, never
+# committed) and fill in your own server details. deploy.sh and add_client.sh both
+# source config.sh so your server's real IP/domain never end up in the repo.
+#
+#   cp deploy/config.sh.example deploy/config.sh
+#   # then edit deploy/config.sh
+
+SERVER="root@your-server-ip"
+REMOTE_DIR="/opt/luckytrading"
+HEALTH_URL="https://your-domain.example.com/api/health"

@@ -16,13 +16,18 @@
 #   7. Hits the public health endpoint to confirm the deploy actually worked
 set -euo pipefail
 
-# --- Configuration: edit these for your server ---
-SERVER="root@74.113.234.235"
-REMOTE_DIR="/opt/luckytrading"
-HEALTH_URL="https://lucky.unibuy.fun/api/health"
-# ---------------------------------------------------
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LOCAL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-LOCAL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Server details live in deploy/config.sh (gitignored, never committed) so the
+# real server IP/domain never end up in the repo. See config.sh.example.
+if [ ! -f "$SCRIPT_DIR/config.sh" ]; then
+  echo "!! Missing $SCRIPT_DIR/config.sh"
+  echo "!! Copy config.sh.example to config.sh and fill in your server details."
+  exit 1
+fi
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/config.sh"
 
 echo "==> Building frontend"
 (cd "$LOCAL_DIR/frontend" && npm run build)
@@ -46,12 +51,14 @@ echo "==> Syncing frontend build"
 rsync -az --delete "$LOCAL_DIR/frontend/dist/" "$SERVER:$REMOTE_DIR/frontend/dist/"
 
 echo "==> Installing dependencies, sanity-checking, and restarting backend on server"
-ssh "$SERVER" bash -s <<'REMOTE'
+# Unquoted heredoc delimiter (REMOTE, not 'REMOTE') so $REMOTE_DIR is expanded
+# locally before being sent over ssh -- everything else in this block is literal.
+ssh "$SERVER" bash -s <<REMOTE
 set -euo pipefail
-cd /opt/luckytrading/backend
+cd "$REMOTE_DIR/backend"
 
-chown -R luckytrading:luckytrading /opt/luckytrading/backend/app \
-  /opt/luckytrading/backend/scripts /opt/luckytrading/backend/requirements.txt
+chown -R luckytrading:luckytrading "$REMOTE_DIR/backend/app" \
+  "$REMOTE_DIR/backend/scripts" "$REMOTE_DIR/backend/requirements.txt"
 
 sudo -u luckytrading .venv/bin/pip install -q -r requirements.txt
 
@@ -62,9 +69,9 @@ if ! sudo -u luckytrading .venv/bin/python -c "from app import main" 2>/tmp/luck
   exit 1
 fi
 
-chown -R www-data:www-data /opt/luckytrading/frontend/dist
-find /opt/luckytrading/frontend/dist -type d -exec chmod 755 {} \;
-find /opt/luckytrading/frontend/dist -type f -exec chmod 644 {} \;
+chown -R www-data:www-data "$REMOTE_DIR/frontend/dist"
+find "$REMOTE_DIR/frontend/dist" -type d -exec chmod 755 {} \;
+find "$REMOTE_DIR/frontend/dist" -type f -exec chmod 644 {} \;
 
 systemctl restart luckytrading-backend
 sleep 1
