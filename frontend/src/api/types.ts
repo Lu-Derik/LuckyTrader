@@ -18,6 +18,14 @@ export interface DailySlot {
   updated_at: string
 }
 
+export interface SlotResponse {
+  slot: DailySlot | null
+  // Checked live against Binance (position/open orders/trades since Beijing
+  // midnight), not just the local `slot` record above -- can be true even when
+  // slot is null if the local bookkeeping is missing or out of date.
+  already_traded_today: boolean
+}
+
 export interface AccountInfo {
   available_usdt: number
   symbol: string

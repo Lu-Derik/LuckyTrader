@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react'
 import { api, ApiError } from '../api/client'
-import type { AccountInfo, DailySlot, PositionRisk, Side, OrderType } from '../api/types'
+import type { AccountInfo, DailySlot, PositionRisk, SlotResponse, Side, OrderType } from '../api/types'
 import { Card, Field, Input, Button, Badge } from '../components/ui'
 import { usePolling } from '../hooks/usePolling'
 import { useNetworkContext, withNetwork } from '../contexts/NetworkContext'
@@ -16,6 +16,7 @@ export default function Trade() {
   const { network } = useNetworkContext()
   const [account, setAccount] = useState<AccountInfo | null>(null)
   const [slot, setSlot] = useState<DailySlot | null>(null)
+  const [alreadyTradedToday, setAlreadyTradedToday] = useState(false)
   const [position, setPosition] = useState<PositionRisk | null>(null)
   const [side, setSide] = useState<Side>('LONG')
   const [orderType, setOrderType] = useState<OrderType>('MARKET')
@@ -30,15 +31,16 @@ export default function Trade() {
 
   const refresh = useCallback(async () => {
     try {
-      const [acc, s] = await Promise.all([
+      const [acc, slotRes] = await Promise.all([
         api.get<AccountInfo>(withNetwork('/api/positions/account', network)),
-        api.get<DailySlot | null>(withNetwork('/api/orders/slot', network)),
+        api.get<SlotResponse>(withNetwork('/api/orders/slot', network)),
       ])
       setAccount(acc)
-      setSlot(s)
-      if (s?.status === 'FILLED') {
+      setSlot(slotRes.slot)
+      setAlreadyTradedToday(slotRes.already_traded_today)
+      if (slotRes.slot?.status === 'FILLED') {
         const positions = await api.get<PositionRisk[]>(withNetwork('/api/positions', network))
-        setPosition(positions.find((p) => p.symbol === s.symbol) ?? null)
+        setPosition(positions.find((p) => p.symbol === slotRes.slot!.symbol) ?? null)
       } else {
         setPosition(null)
       }
@@ -49,7 +51,9 @@ export default function Trade() {
 
   usePolling(refresh, 20000)
 
-  const canPlaceOrder = !slot || slot.status === 'CLOSED' || slot.status === 'CANCELLED'
+  // The order form only ever shows when we've positively confirmed (live, not
+  // just from local bookkeeping) that today's slot is still free.
+  const canPlaceOrder = !alreadyTradedToday
 
   const placeOrder = async () => {
     setError('')
@@ -157,6 +161,12 @@ export default function Trade() {
 
       {error && <div className="text-down text-sm bg-down/10 border border-down/30 rounded-lg px-3 py-2">{error}</div>}
       {info && <div className="text-up text-sm bg-up/10 border border-up/30 rounded-lg px-3 py-2">{info}</div>}
+
+      {alreadyTradedToday && !slot && (
+        <div className="text-muted text-sm bg-panel-2 border border-border rounded-lg px-3 py-2">
+          今日已经有过交易（在币安查到，但本地没有对应记录，可能是在别处操作的），今天不能再开新仓。
+        </div>
+      )}
 
       {slot && (
         <Card>
