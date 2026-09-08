@@ -189,8 +189,11 @@ class BinanceFuturesClient:
                     return data[key]
         return []
 
-    async def get_user_trades(self, symbol: str, limit: int = 100) -> list[dict]:
-        return await self._request("GET", "/fapi/v1/userTrades", {"symbol": symbol, "limit": limit})
+    async def get_user_trades(self, symbol: str, limit: int = 100, start_time_ms: int | None = None) -> list[dict]:
+        params = {"symbol": symbol, "limit": limit}
+        if start_time_ms is not None:
+            params["startTime"] = start_time_ms
+        return await self._request("GET", "/fapi/v1/userTrades", params)
 
     async def get_income_history(self, symbol: str, limit: int = 200) -> list[dict]:
         return await self._request("GET", "/fapi/v1/income", {"symbol": symbol, "limit": limit})

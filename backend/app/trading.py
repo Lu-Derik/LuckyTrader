@@ -1,10 +1,12 @@
 import math
+from datetime import datetime
 
 from fastapi import HTTPException
 
 from . import db
-from .binance_client import get_binance_client, BinanceAPIError
+from .binance_client import BinanceFuturesClient, get_binance_client, BinanceAPIError
 from .config import NETWORKS, get_settings
+from .db import BEIJING_TZ
 
 
 def _round_step(value: float, step: float) -> float:
@@ -18,6 +20,32 @@ def _round_step(value: float, step: float) -> float:
 MARGIN_SAFETY_BUFFER = 0.98
 
 
+async def _already_traded_today(client: BinanceFuturesClient, symbol: str) -> bool:
+    """Whether the day's single-trade slot is used, checked against Binance itself
+    rather than our local SQLite bookkeeping -- the local db is just a convenience
+    cache for order ids and can drift (wiped, out of sync across instances hitting
+    the same account, etc). This is the actual safety gate for the daily limit.
+
+    Covers three ways today's slot could already be used: an open position (from
+    today or still open from before), a pending entry/SL/TP order, or a trade that
+    already executed today and was fully closed out (so no position/orders remain,
+    but it still counts).
+    """
+    positions = await client.get_position_risk(symbol)
+    if any(p["symbol"] == symbol and float(p["positionAmt"]) != 0 for p in positions):
+        return True
+
+    if await client.get_open_orders(symbol):
+        return True
+    if await client.get_algo_open_orders(symbol):
+        return True
+
+    midnight_beijing = datetime.now(BEIJING_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+    start_ms = int(midnight_beijing.timestamp() * 1000)
+    trades_today = await client.get_user_trades(symbol, limit=50, start_time_ms=start_ms)
+    return len(trades_today) > 0
+
+
 async def place_entry_order(network: str, side: str, order_type: str, price: float | None,
                              stop_loss_price: float, take_profit_price: float):
     settings = get_settings()
@@ -25,9 +53,11 @@ async def place_entry_order(network: str, side: str, order_type: str, price: flo
     leverage = settings.get_leverage(network)
     client = get_binance_client(network)
 
-    slot = db.get_today_slot(network)
-    if slot is not None and slot["status"] in ("PENDING", "FILLED"):
-        raise HTTPException(status_code=409, detail="Today's single order slot is already in use")
+    if await _already_traded_today(client, symbol):
+        raise HTTPException(
+            status_code=409,
+            detail="Already traded today (checked live against Binance positions/orders/trades)",
+        )
 
     if side == "LONG":
         if stop_loss_price >= (price or float("inf")) and order_type == "LIMIT":
