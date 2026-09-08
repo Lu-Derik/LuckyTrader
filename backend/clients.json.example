@@ -1,0 +1,10 @@
+{
+  "clients": [
+    {
+      "id": "local_mac",
+      "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESAhNGDQvj1v2HTS7FP3imEWE+NUT
+LtbkGzq5fNuBxE0RQfmWaSKWdoE3Y5bIL9zGgsCynnVGAdF3QF4l3vXYgg==\n-----END PUBLIC KEY-----\n",
+      "allowed_ips": ["203.0.113.10"]
+    }
+  ]
+}

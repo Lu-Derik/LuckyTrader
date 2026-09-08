@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+/* Dark ("黑夜") is the default palette; light ("白天") overrides it below via
+   [data-theme="light"]. The toggle in Layout.tsx sets/clears that attribute and
+   persists the choice to localStorage; index.html applies it before first paint
+   to avoid a flash of the wrong theme. */
+@theme {
+  --color-bg: #0b0f14;
+  --color-panel: #121821;
+  --color-panel-2: #171f2b;
+  --color-border: #232c3a;
+  --color-text: #e6edf5;
+  --color-muted: #8a97a8;
+  --color-up: #16c784;
+  --color-down: #f6465d;
+  --color-accent: #4f8bff;
+}
+
+:root[data-theme='light'] {
+  --color-bg: #f5f7fa;
+  --color-panel: #ffffff;
+  --color-panel-2: #eef1f5;
+  --color-border: #dfe4ea;
+  --color-text: #101418;
+  --color-muted: #6b7684;
+  --color-up: #0d9d6c;
+  --color-down: #dc3545;
+  --color-accent: #3d6fe0;
+}
+
+html, body, #root {
+  height: 100%;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}

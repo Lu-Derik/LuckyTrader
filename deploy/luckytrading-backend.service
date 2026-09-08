@@ -1,0 +1,27 @@
+# Reference copy of /etc/systemd/system/luckytrading-backend.service on the
+# production server. Not read at runtime -- versioned here so the server setup
+# is visible. To (re-)install on a fresh server:
+#   cp deploy/luckytrading-backend.service /etc/systemd/system/
+#   systemctl daemon-reload
+#   systemctl enable --now luckytrading-backend
+
+[Unit]
+Description=LuckyTrading FastAPI backend
+After=network.target
+
+[Service]
+Type=simple
+User=luckytrading
+Group=luckytrading
+WorkingDirectory=/opt/luckytrading/backend
+ExecStart=/opt/luckytrading/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/luckytrading/backend/data
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+master.key
+clients.json
+data/*.db
+*.pem
