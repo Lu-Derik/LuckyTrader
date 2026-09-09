@@ -24,6 +24,17 @@ async def get_slot(network: str = Depends(get_network)):
             if pos and float(pos["positionAmt"]) != 0:
                 data["entry_price"] = float(pos["entryPrice"])
                 db.update_slot(network, entry_price=data["entry_price"])
+        # Same backfill for order_price on orders that were already PENDING when that
+        # field was added -- their row predates it, so it's stuck NULL until the order
+        # fills/cancels. A LIMIT order still resting on the book has a real price on
+        # Binance; a MARKET order has none (price == "0"), which is the correct display.
+        if data["status"] == "PENDING" and data.get("order_price") is None and data.get("entry_order_id"):
+            client = get_binance_client(network)
+            order = await client.get_order(data["symbol"], data["entry_order_id"])
+            order_price = float(order.get("price") or 0)
+            if order_price > 0:
+                data["order_price"] = order_price
+                db.update_slot(network, order_price=order_price)
 
     # A local row's trade_count/close_reason are trustworthy (we set them ourselves
     # from live Binance state as things happen), so the two-trades-a-day gate can be
