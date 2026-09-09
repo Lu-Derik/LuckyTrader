@@ -101,6 +101,14 @@ class BinanceFuturesClient:
         data = await self._request("GET", "/fapi/v1/premiumIndex", {"symbol": symbol}, signed=False)
         return float(data["markPrice"])
 
+    async def get_klines(self, symbol: str, interval: str, limit: int = 2) -> list[list]:
+        """Public endpoint, no signing needed. Each row is
+        [openTime, open, high, low, close, volume, closeTime, ...]. The last row is
+        the currently-forming (not yet closed) candle, which updates live."""
+        return await self._request(
+            "GET", "/fapi/v1/klines", {"symbol": symbol, "interval": interval, "limit": limit}, signed=False
+        )
+
     async def get_exchange_info(self) -> dict:
         now = time.time()
         if self._exchange_info_cache and now - self._exchange_info_ts < 3600:

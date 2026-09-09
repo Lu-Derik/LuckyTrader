@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { Card, Field, Input, Button } from '../components/ui'
 import { loadCredentials, saveCredentials, clearCredentials } from '../api/credentials'
+import { loadPriceAlertConfig, savePriceAlertConfig } from '../api/priceAlert'
+import { requestNotificationPermission, triggerPriceAlert, unlockAudio } from '../lib/alertDelivery'
 
 export default function Settings() {
   const existing = loadCredentials()
@@ -23,6 +25,36 @@ export default function Settings() {
     setEditingKey(false)
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
+  }
+
+  const [alertConfig, setAlertConfig] = useState(loadPriceAlertConfig)
+  const [notifyPermission, setNotifyPermission] = useState(
+    'Notification' in window ? Notification.permission : 'unsupported',
+  )
+
+  const updateAlertConfig = (patch: Partial<typeof alertConfig>) => {
+    const next = { ...alertConfig, ...patch }
+    setAlertConfig(next)
+    savePriceAlertConfig(next)
+  }
+
+  const toggleAlertEnabled = async () => {
+    const enabling = !alertConfig.enabled
+    if (enabling) {
+      unlockAudio()
+      const granted = await requestNotificationPermission()
+      setNotifyPermission('Notification' in window ? Notification.permission : 'unsupported')
+      if (!granted && !navigator.vibrate) {
+        // Neither notification nor vibration available -- sound is still the
+        // fallback, so this isn't fatal, just worth letting the user know.
+      }
+    }
+    updateAlertConfig({ enabled: enabling })
+  }
+
+  const testAlert = () => {
+    unlockAudio()
+    triggerPriceAlert(alertConfig.durationSec, { changePct: alertConfig.thresholdPct, symbol: 'ETHUSDT' })
   }
 
   return (
@@ -89,6 +121,59 @@ export default function Settings() {
           </Button>
           {saved && <span className="text-up text-sm">已保存</span>}
         </div>
+      </Card>
+
+      <Card>
+        <h2 className="text-base font-semibold mb-1">价格预警</h2>
+        <p className="text-xs text-muted mb-4">
+          监控最近一根 5 分钟 K 线的涨跌幅，超过阈值时提示。桌面浏览器用提示音 + 系统通知，安卓手机浏览器还会震动
+          （iOS Safari 不支持网页震动，只有声音/通知可用）。仅在浏览器/App 还开着时有效，不是后台推送，完全退出后不会提示。
+        </p>
+        <div className="flex items-center justify-between mb-4">
+          <span className="text-sm">启用预警</span>
+          <button
+            type="button"
+            onClick={toggleAlertEnabled}
+            className={`w-11 h-6 rounded-full transition relative shrink-0 ${
+              alertConfig.enabled ? 'bg-accent' : 'bg-panel-2 border border-border'
+            }`}
+          >
+            <span
+              className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${
+                alertConfig.enabled ? 'translate-x-5' : 'translate-x-0.5'
+              }`}
+            />
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-3 mb-4">
+          <Field label="涨跌幅阈值 (%)">
+            <Input
+              type="number"
+              step="0.1"
+              min="0.1"
+              value={alertConfig.thresholdPct}
+              onChange={(e) => updateAlertConfig({ thresholdPct: Number(e.target.value) || 0.1 })}
+            />
+          </Field>
+          <Field label="提示时长 (秒)">
+            <Input
+              type="number"
+              step="1"
+              min="1"
+              max="30"
+              value={alertConfig.durationSec}
+              onChange={(e) => updateAlertConfig({ durationSec: Number(e.target.value) || 1 })}
+            />
+          </Field>
+        </div>
+        {alertConfig.enabled && notifyPermission === 'denied' && (
+          <p className="text-xs text-down mb-3">
+            系统通知权限被拒绝了，只能靠声音/震动提示。可以去浏览器网站设置里重新允许通知。
+          </p>
+        )}
+        <Button variant="ghost" onClick={testAlert}>
+          测试提示
+        </Button>
       </Card>
     </div>
   )

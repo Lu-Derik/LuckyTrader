@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from . import db, trading
 from .binance_client import BinanceAPIError
 from .config import NETWORKS, get_settings
-from .routers import orders, positions, history
+from .routers import orders, positions, history, market
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("lucky_trading")
@@ -40,6 +40,7 @@ app.add_middleware(
 app.include_router(orders.router)
 app.include_router(positions.router)
 app.include_router(history.router)
+app.include_router(market.router)
 
 
 @app.exception_handler(BinanceAPIError)

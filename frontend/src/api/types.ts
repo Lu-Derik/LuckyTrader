@@ -61,6 +61,15 @@ export interface OpenOrder {
   time: number
 }
 
+export interface Kline {
+  open_time: number
+  open: number
+  high: number
+  low: number
+  close: number
+  close_time: number
+}
+
 export interface UserTrade {
   id: number
   symbol: string
