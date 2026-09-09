@@ -14,6 +14,7 @@ export interface DailySlot {
   stop_loss_price: number
   take_profit_price: number
   quantity: number
+  order_price: number | null
   entry_price: number | null
   filled_at: string | null
   trade_count: number

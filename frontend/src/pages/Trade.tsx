@@ -189,6 +189,9 @@ export default function Trade() {
           </div>
           <div className="grid grid-cols-2 gap-2 text-sm text-muted mb-3">
             <div>数量: {slot.quantity}</div>
+            {slot.order_price != null && slot.status === 'PENDING' && (
+              <div>挂单价: {slot.order_price.toFixed(2)}</div>
+            )}
             {slot.entry_price != null && <div>开仓均价: {slot.entry_price.toFixed(2)}</div>}
             <div>止损: {slot.stop_loss_price}</div>
             <div>止盈: {slot.take_profit_price}</div>

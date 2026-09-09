@@ -13,16 +13,6 @@ def beijing_today_str() -> str:
 
 def init_db():
     with get_conn() as conn:
-        existing_cols = {
-            row["name"] for row in conn.execute("PRAGMA table_info(daily_slot)").fetchall()
-        }
-        # This table only ever holds today's transient order-slot bookkeeping (Binance
-        # itself is the source of truth for real positions/orders), so when the schema
-        # changes -- e.g. adding "trade_count"/"close_reason" for the two-trades-a-day
-        # rule -- it's simplest and safest to just drop and recreate rather than
-        # migrate rows in place.
-        if existing_cols and "trade_count" not in existing_cols:
-            conn.execute("DROP TABLE daily_slot")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS daily_slot (
@@ -37,7 +27,8 @@ def init_db():
                 stop_loss_price REAL,
                 take_profit_price REAL,
                 quantity REAL,
-                entry_price REAL,
+                order_price REAL,   -- the LIMIT price requested, if any (null for MARKET)
+                entry_price REAL,   -- the actual average fill price, once filled
                 filled_at TEXT,
                 -- How many positions have actually been opened (filled) today, 0-2.
                 -- A trade that's placed but cancelled before filling never counts.
@@ -53,6 +44,22 @@ def init_db():
             )
             """
         )
+
+        # This table holds today's live order-slot bookkeeping (entry/SL/TP order
+        # ids for an order that may currently be open on the exchange), so schema
+        # changes must be additive -- ALTER TABLE ADD COLUMN, never drop-and-recreate
+        # -- or a deploy could wipe the record of a real pending order/position mid-day.
+        existing_cols = {row["name"] for row in conn.execute("PRAGMA table_info(daily_slot)").fetchall()}
+        migrations = {
+            "order_price": "ALTER TABLE daily_slot ADD COLUMN order_price REAL",
+            "filled_at": "ALTER TABLE daily_slot ADD COLUMN filled_at TEXT",
+            "trade_count": "ALTER TABLE daily_slot ADD COLUMN trade_count INTEGER NOT NULL DEFAULT 0",
+            "close_reason": "ALTER TABLE daily_slot ADD COLUMN close_reason TEXT",
+        }
+        for column, ddl in migrations.items():
+            if column not in existing_cols:
+                conn.execute(ddl)
+
         conn.commit()
 
 
@@ -77,7 +84,7 @@ def get_today_slot(network: str) -> sqlite3.Row | None:
 
 
 def create_slot(network: str, symbol: str, side: str, entry_order_id: int, stop_loss_price: float,
-                 take_profit_price: float, quantity: float):
+                 take_profit_price: float, quantity: float, order_price: float | None = None):
     """Called when placing a new entry order -- the first of the day, or a second
     one after the first closed via STOP_LOSS/MANUAL/UNKNOWN. trade_count and
     close_reason are deliberately left untouched on conflict: they track the day's
@@ -89,17 +96,17 @@ def create_slot(network: str, symbol: str, side: str, entry_order_id: int, stop_
             """
             INSERT INTO daily_slot
                 (trade_date, network, symbol, side, status, entry_order_id, stop_loss_price,
-                 take_profit_price, quantity, trade_count, close_reason, created_at, updated_at)
-            VALUES (?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, 0, NULL, ?, ?)
+                 take_profit_price, quantity, order_price, trade_count, close_reason, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?, 0, NULL, ?, ?)
             ON CONFLICT(trade_date, network) DO UPDATE SET
                 symbol=excluded.symbol, side=excluded.side, status='PENDING',
                 entry_order_id=excluded.entry_order_id, sl_order_id=NULL, tp_order_id=NULL,
                 stop_loss_price=excluded.stop_loss_price, take_profit_price=excluded.take_profit_price,
-                quantity=excluded.quantity, entry_price=NULL, filled_at=NULL, close_reason=NULL,
-                updated_at=excluded.updated_at
+                quantity=excluded.quantity, order_price=excluded.order_price, entry_price=NULL,
+                filled_at=NULL, close_reason=NULL, updated_at=excluded.updated_at
             """,
             (today, network, symbol, side, entry_order_id, stop_loss_price, take_profit_price,
-             quantity, now, now),
+             quantity, order_price, now, now),
         )
         conn.commit()
 
@@ -143,7 +150,7 @@ def abandon_pending(network: str):
                 """
                 UPDATE daily_slot SET
                     status = 'CLOSED', entry_order_id = NULL, sl_order_id = NULL, tp_order_id = NULL,
-                    stop_loss_price = NULL, take_profit_price = NULL, quantity = NULL,
+                    stop_loss_price = NULL, take_profit_price = NULL, quantity = NULL, order_price = NULL,
                     entry_price = NULL, filled_at = NULL, updated_at = ?
                 WHERE trade_date = ? AND network = ? AND status = 'PENDING'
                 """,

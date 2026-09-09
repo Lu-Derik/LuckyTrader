@@ -140,8 +140,10 @@ async def place_entry_order(network: str, side: str, order_type: str, price: flo
 
     binance_side = "BUY" if side == "LONG" else "SELL"
     order_kwargs = dict(symbol=symbol, side=binance_side, quantity=quantity)
+    order_price = None
     if order_type == "LIMIT":
-        order_kwargs.update(order_type="LIMIT", price=round(price, filters["pricePrecision"]))
+        order_price = round(price, filters["pricePrecision"])
+        order_kwargs.update(order_type="LIMIT", price=order_price)
     else:
         order_kwargs.update(order_type="MARKET")
 
@@ -150,7 +152,8 @@ async def place_entry_order(network: str, side: str, order_type: str, price: flo
     except BinanceAPIError as e:
         raise HTTPException(502, f"Binance order rejected: {e.body}")
 
-    db.create_slot(network, symbol, side, order["orderId"], stop_loss_price, take_profit_price, quantity)
+    db.create_slot(network, symbol, side, order["orderId"], stop_loss_price, take_profit_price, quantity,
+                    order_price=order_price)
     return order
 
 
