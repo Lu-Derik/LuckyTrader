@@ -12,11 +12,18 @@ const statusLabel: Record<string, string> = {
   CANCELLED: '已撤单',
 }
 
+const closeReasonLabel: Record<string, string> = {
+  TAKE_PROFIT: '止盈平仓',
+  STOP_LOSS: '止损平仓',
+  MANUAL: '手动平仓',
+  UNKNOWN: '已平仓',
+}
+
 export default function Trade() {
   const { network } = useNetworkContext()
   const [account, setAccount] = useState<AccountInfo | null>(null)
   const [slot, setSlot] = useState<DailySlot | null>(null)
-  const [alreadyTradedToday, setAlreadyTradedToday] = useState(false)
+  const [canPlaceNewTrade, setCanPlaceNewTrade] = useState(true)
   const [position, setPosition] = useState<PositionRisk | null>(null)
   const [side, setSide] = useState<Side>('LONG')
   const [orderType, setOrderType] = useState<OrderType>('MARKET')
@@ -37,7 +44,7 @@ export default function Trade() {
       ])
       setAccount(acc)
       setSlot(slotRes.slot)
-      setAlreadyTradedToday(slotRes.already_traded_today)
+      setCanPlaceNewTrade(slotRes.can_place_new_trade)
       if (slotRes.slot?.status === 'FILLED') {
         const positions = await api.get<PositionRisk[]>(withNetwork('/api/positions', network))
         setPosition(positions.find((p) => p.symbol === slotRes.slot!.symbol) ?? null)
@@ -51,9 +58,10 @@ export default function Trade() {
 
   usePolling(refresh, 20000)
 
-  // The order form only ever shows when we've positively confirmed (live, not
-  // just from local bookkeeping) that today's slot is still free.
-  const canPlaceOrder = !alreadyTradedToday
+  // The order form only ever shows when the backend confirms a trade is still
+  // allowed today: fewer than 2 trades used, and the last close (if any) wasn't
+  // a take-profit.
+  const canPlaceOrder = canPlaceNewTrade
 
   const placeOrder = async () => {
     setError('')
@@ -162,7 +170,7 @@ export default function Trade() {
       {error && <div className="text-down text-sm bg-down/10 border border-down/30 rounded-lg px-3 py-2">{error}</div>}
       {info && <div className="text-up text-sm bg-up/10 border border-up/30 rounded-lg px-3 py-2">{info}</div>}
 
-      {alreadyTradedToday && !slot && (
+      {!canPlaceNewTrade && !slot && (
         <div className="text-muted text-sm bg-panel-2 border border-border rounded-lg px-3 py-2">
           今日已经有过交易（在币安查到，但本地没有对应记录，可能是在别处操作的），今天不能再开新仓。
         </div>
@@ -171,9 +179,12 @@ export default function Trade() {
       {slot && (
         <Card>
           <div className="flex items-center justify-between mb-3">
-            <h3 className="font-semibold">今日订单</h3>
+            <h3 className="font-semibold">今日订单 · {slot.trade_count}/2 笔</h3>
             <Badge tone={slot.side === 'LONG' ? 'up' : 'down'}>
-              {slot.side} · {statusLabel[slot.status]}
+              {slot.side} ·{' '}
+              {slot.status === 'CLOSED' && slot.close_reason
+                ? closeReasonLabel[slot.close_reason]
+                : statusLabel[slot.status]}
             </Badge>
           </div>
           <div className="grid grid-cols-2 gap-2 text-sm text-muted mb-3">
@@ -182,6 +193,16 @@ export default function Trade() {
             <div>止损: {slot.stop_loss_price}</div>
             <div>止盈: {slot.take_profit_price}</div>
           </div>
+
+          {slot.status === 'CLOSED' && (
+            <div className="text-xs text-muted">
+              {slot.close_reason === 'TAKE_PROFIT'
+                ? '本笔止盈平仓，今日不再允许开仓。'
+                : canPlaceNewTrade
+                  ? '今日还可以再开一笔。'
+                  : '今日两笔额度已用完。'}
+            </div>
+          )}
 
           {slot.status === 'PENDING' && (
             <Button variant="danger" onClick={cancelOrder} disabled={busy}>
@@ -214,7 +235,7 @@ export default function Trade() {
 
       {canPlaceOrder && (
         <Card>
-          <h3 className="font-semibold mb-3">开仓（每日限一单）</h3>
+          <h3 className="font-semibold mb-3">开仓（每日最多两笔，止盈后不再开）</h3>
           <div className="grid grid-cols-2 gap-3 mb-3">
             <Button variant={side === 'LONG' ? 'primary' : 'ghost'} onClick={() => setSide('LONG')}>
               做多 LONG

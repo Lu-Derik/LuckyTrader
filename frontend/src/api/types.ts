@@ -1,6 +1,7 @@
 export type Side = 'LONG' | 'SHORT'
 export type OrderType = 'MARKET' | 'LIMIT'
 export type SlotStatus = 'PENDING' | 'FILLED' | 'CLOSED' | 'CANCELLED'
+export type CloseReason = 'TAKE_PROFIT' | 'STOP_LOSS' | 'MANUAL' | 'UNKNOWN' | null
 
 export interface DailySlot {
   trade_date: string
@@ -14,16 +15,20 @@ export interface DailySlot {
   take_profit_price: number
   quantity: number
   entry_price: number | null
+  filled_at: string | null
+  trade_count: number
+  close_reason: CloseReason
   created_at: string
   updated_at: string
 }
 
 export interface SlotResponse {
   slot: DailySlot | null
-  // Checked live against Binance (position/open orders/trades since Beijing
-  // midnight), not just the local `slot` record above -- can be true even when
-  // slot is null if the local bookkeeping is missing or out of date.
-  already_traded_today: boolean
+  // The real two-trades-a-day gate: false once today's trade closed via take-
+  // profit, or once 2 trades have been used, or while an order/position is
+  // active. Checked live against Binance when `slot` is null (local bookkeeping
+  // missing/stale), otherwise derived from slot's trade_count/close_reason.
+  can_place_new_trade: boolean
 }
 
 export interface AccountInfo {

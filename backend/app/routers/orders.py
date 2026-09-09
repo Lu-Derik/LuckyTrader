@@ -25,19 +25,19 @@ async def get_slot(network: str = Depends(get_network)):
                 data["entry_price"] = float(pos["entryPrice"])
                 db.update_slot(network, entry_price=data["entry_price"])
 
-    # The local db row is just a cache and can be missing/stale (wiped, another
-    # instance traded this account, etc). PENDING/FILLED already implies the slot
-    # is used; for anything else (no row, or CLOSED/CANCELLED) double-check live
-    # against Binance so the frontend doesn't show the order form as available
-    # when a trade already happened today by some other route.
-    if data is not None and data["status"] in ("PENDING", "FILLED"):
-        already_traded_today = True
-    else:
+    # A local row's trade_count/close_reason are trustworthy (we set them ourselves
+    # from live Binance state as things happen), so the two-trades-a-day gate can be
+    # computed from it directly. Only a *missing* row needs the extra live check --
+    # that's the "local db is wiped/stale" case -- so the frontend doesn't show the
+    # order form as available when a trade already happened today by some other route.
+    if data is None:
         settings = get_settings()
         client = get_binance_client(network)
-        already_traded_today = await trading._already_traded_today(client, settings.symbol)
+        can_place_new_trade = not await trading._already_traded_today(client, settings.symbol)
+    else:
+        can_place_new_trade = trading.can_place_new_trade(data)
 
-    return {"slot": data, "already_traded_today": already_traded_today}
+    return {"slot": data, "can_place_new_trade": can_place_new_trade}
 
 
 @router.post("", dependencies=[Depends(verify_request)])

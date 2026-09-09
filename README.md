@@ -6,9 +6,13 @@ history. Backend in Python (FastAPI), frontend in React + TypeScript + Tailwind.
 
 ## Rules enforced by the backend
 
-- One new position per calendar day, **Beijing time (UTC+8)**. A pending (unfilled)
-  entry order can be cancelled and re-placed freely within the same day; once it
-  fills, that day's slot is used until the position is closed.
+- Up to **two** trades per calendar day, **Beijing time (UTC+8)**, with a catch: if
+  a trade closes via **take-profit**, that ends the day immediately even if only 1
+  of the 2 was used. A trade that closes via stop-loss or manual close allows a
+  second attempt. A pending (unfilled) entry order can be cancelled and re-placed
+  freely without using up a trade. This is enforced against live Binance state
+  (open position/orders/trades), not just local bookkeeping, so it holds even if
+  the local db is wiped or another instance traded the same account.
 - Fixed leverage (configurable per network -- see `LEVERAGE_MAINNET`/`LEVERAGE_TESTNET`
   in `.env.example`; Binance caps some accounts, e.g. sub-accounts, below the default
   10x), cross margin, entire available USDT balance sized into every entry order.
