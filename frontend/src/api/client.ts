@@ -9,6 +9,20 @@ export class ApiError extends Error {
   }
 }
 
+// FastAPI's `detail` is usually a plain string, but on a Pydantic validation
+// error (422) it's a list of {loc, msg, ...} objects -- rendering that
+// directly in JSX just shows "[object Object]", so turn it into text here.
+function stringifyDetail(detail: unknown): string {
+  if (typeof detail === 'string') return detail
+  if (Array.isArray(detail)) {
+    return detail
+      .map((d) => (d && typeof d === 'object' && 'msg' in d ? String((d as { msg: unknown }).msg) : JSON.stringify(d)))
+      .join('; ')
+  }
+  if (detail && typeof detail === 'object') return JSON.stringify(detail)
+  return String(detail)
+}
+
 let cachedKey: CryptoKey | null = null
 let cachedPem = ''
 
@@ -43,14 +57,14 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   })
 
   if (!resp.ok) {
-    let detail = resp.statusText
+    let detail: unknown = resp.statusText
     try {
       const data = await resp.json()
       detail = data.detail ?? detail
     } catch {
       /* ignore */
     }
-    throw new ApiError(resp.status, detail)
+    throw new ApiError(resp.status, stringifyDetail(detail))
   }
   if (resp.status === 204) return undefined as T
   return resp.json() as Promise<T>

@@ -66,14 +66,21 @@ export default function Trade() {
   const placeOrder = async () => {
     setError('')
     setInfo('')
+    const parsedPrice = orderType === 'LIMIT' ? Number(price) : null
+    const parsedSl = Number(stopLoss)
+    const parsedTp = Number(takeProfit)
+    if ((orderType === 'LIMIT' && !Number.isFinite(parsedPrice)) || !Number.isFinite(parsedSl) || !Number.isFinite(parsedTp)) {
+      setError('价格格式不正确，请用小数点（.）而不是逗号，只能输入数字')
+      return
+    }
     setBusy(true)
     try {
       await api.post(withNetwork('/api/orders', network), {
         side,
         order_type: orderType,
-        price: orderType === 'LIMIT' ? Number(price) : null,
-        stop_loss_price: Number(stopLoss),
-        take_profit_price: Number(takeProfit),
+        price: parsedPrice,
+        stop_loss_price: parsedSl,
+        take_profit_price: parsedTp,
       })
       setInfo('下单成功')
       await refresh()
@@ -99,12 +106,18 @@ export default function Trade() {
   }
 
   const modifySlTp = async () => {
-    setBusy(true)
     setError('')
+    const parsedSl = newSl ? Number(newSl) : null
+    const parsedTp = newTp ? Number(newTp) : null
+    if ((newSl && !Number.isFinite(parsedSl)) || (newTp && !Number.isFinite(parsedTp))) {
+      setError('价格格式不正确，请用小数点（.）而不是逗号，只能输入数字')
+      return
+    }
+    setBusy(true)
     try {
       await api.post(withNetwork('/api/orders/modify-sl-tp', network), {
-        stop_loss_price: newSl ? Number(newSl) : null,
-        take_profit_price: newTp ? Number(newTp) : null,
+        stop_loss_price: parsedSl,
+        take_profit_price: parsedTp,
       })
       setInfo('止盈止损已更新')
       setNewSl('')
