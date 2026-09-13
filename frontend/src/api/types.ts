@@ -73,6 +73,7 @@ export interface Kline {
 
 export interface UserTrade {
   id: number
+  orderId: number
   symbol: string
   side: string
   price: string
