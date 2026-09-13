@@ -67,11 +67,11 @@ export default function Layout() {
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-2xl mx-auto px-4 py-4 pb-24 sm:pb-4">
+      <main className="flex-1 w-full max-w-2xl mx-auto px-4 py-4 pb-24">
         <Outlet />
       </main>
 
-      <nav className="fixed bottom-0 left-0 right-0 sm:static border-t border-border bg-panel sm:bg-transparent">
+      <nav className="fixed bottom-0 left-0 right-0 border-t border-border bg-panel">
         <div className="max-w-2xl mx-auto grid grid-cols-4 sm:flex sm:justify-center sm:gap-8">
           {tabs.map((tab) => (
             <NavLink
