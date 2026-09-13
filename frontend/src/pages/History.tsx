@@ -84,7 +84,7 @@ export default function History() {
             </div>
             <div className="grid grid-cols-2 gap-y-1 text-sm text-muted">
               <div>成交均价: {g.avgPrice.toFixed(2)}</div>
-              <div>数量: {g.totalQty}{g.fillCount > 1 ? ` (${g.fillCount} 笔成交)` : ''}</div>
+              <div>数量: {g.totalQty.toFixed(4)}{g.fillCount > 1 ? ` (${g.fillCount} 笔成交)` : ''}</div>
               <div className={g.totalPnl !== 0 ? (g.totalPnl > 0 ? 'text-up' : 'text-down') : ''}>
                 已实现盈亏: {g.totalPnl.toFixed(4)}
               </div>
