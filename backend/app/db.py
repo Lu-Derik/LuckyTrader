@@ -83,6 +83,48 @@ def get_today_slot(network: str) -> sqlite3.Row | None:
         return row
 
 
+def get_latest_active_slot(network: str) -> sqlite3.Row | None:
+    with get_conn() as conn:
+        return conn.execute(
+            """SELECT * FROM daily_slot
+               WHERE network = ? AND status IN ('PENDING', 'FILLED')
+               ORDER BY trade_date DESC LIMIT 1""",
+            (network,),
+        ).fetchone()
+
+
+def get_latest_filled_slot_before_today(network: str) -> sqlite3.Row | None:
+    today = beijing_today_str()
+    with get_conn() as conn:
+        return conn.execute(
+            """SELECT * FROM daily_slot
+               WHERE trade_date < ? AND network = ? AND status = 'FILLED'
+               ORDER BY trade_date DESC LIMIT 1""",
+            (today, network),
+        ).fetchone()
+
+
+def get_latest_slot_before_today(network: str) -> sqlite3.Row | None:
+    today = beijing_today_str()
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT * FROM daily_slot WHERE trade_date < ? AND network = ? ORDER BY trade_date DESC LIMIT 1",
+            (today, network),
+        ).fetchone()
+
+
+def close_slot_for_date(network: str, trade_date: str, close_reason: str):
+    """Persist a close reason on the date the entry order was placed."""
+    now = datetime.now(BEIJING_TZ).isoformat()
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE daily_slot SET status = 'CLOSED', close_reason = ?, updated_at = ? "
+            "WHERE trade_date = ? AND network = ? AND status = 'FILLED'",
+            (close_reason, now, trade_date, network),
+        )
+        conn.commit()
+
+
 def create_slot(network: str, symbol: str, side: str, entry_order_id: int, stop_loss_price: float,
                  take_profit_price: float, quantity: float, order_price: float | None = None):
     """Called when placing a new entry order -- the first of the day, or a second
@@ -111,12 +153,11 @@ def create_slot(network: str, symbol: str, side: str, entry_order_id: int, stop_
         conn.commit()
 
 
-def update_slot(network: str, **fields):
-    today = beijing_today_str()
+def update_slot_for_date(network: str, trade_date: str, **fields):
     now = datetime.now(BEIJING_TZ).isoformat()
     fields["updated_at"] = now
     set_clause = ", ".join(f"{k} = ?" for k in fields)
-    values = list(fields.values()) + [today, network]
+    values = list(fields.values()) + [trade_date, network]
     with get_conn() as conn:
         conn.execute(
             f"UPDATE daily_slot SET {set_clause} WHERE trade_date = ? AND network = ?", values
@@ -124,26 +165,29 @@ def update_slot(network: str, **fields):
         conn.commit()
 
 
-def abandon_pending(network: str):
+def update_slot(network: str, **fields):
+    update_slot_for_date(network, beijing_today_str(), **fields)
+
+
+def abandon_pending_for_date(network: str, trade_date: str):
     """Called when a PENDING entry order never fills (user cancelled it, or Binance
     itself rejected/expired it). If this was the day's first attempt (trade_count
     still 0), wipe the row entirely so the day looks blank again -- matches the old
     behavior. If a trade already completed earlier today (trade_count >= 1), keep
     that trade's count/close_reason intact and just clear the abandoned attempt's
     fields, so the two-trades-a-day gate still sees the day's real history."""
-    today = beijing_today_str()
     now = datetime.now(BEIJING_TZ).isoformat()
     with get_conn() as conn:
         row = conn.execute(
             "SELECT trade_count FROM daily_slot WHERE trade_date = ? AND network = ? AND status = 'PENDING'",
-            (today, network),
+            (trade_date, network),
         ).fetchone()
         if row is None:
             return
         if row["trade_count"] == 0:
             conn.execute(
                 "DELETE FROM daily_slot WHERE trade_date = ? AND network = ? AND status = 'PENDING'",
-                (today, network),
+                (trade_date, network),
             )
         else:
             conn.execute(
@@ -154,6 +198,10 @@ def abandon_pending(network: str):
                     entry_price = NULL, filled_at = NULL, updated_at = ?
                 WHERE trade_date = ? AND network = ? AND status = 'PENDING'
                 """,
-                (now, today, network),
+                (now, trade_date, network),
             )
         conn.commit()
+
+
+def abandon_pending(network: str):
+    abandon_pending_for_date(network, beijing_today_str())

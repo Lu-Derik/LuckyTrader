@@ -22,14 +22,12 @@ def _round_step(value: float, step: float) -> float:
 MARGIN_SAFETY_BUFFER = 0.98
 
 
-async def _already_traded_today(client: BinanceFuturesClient, symbol: str) -> bool:
-    """Whether there's been ANY trading activity today, checked against Binance
-    itself rather than our local SQLite bookkeeping -- the local db is just a
-    convenience cache for order ids and can drift (wiped, out of sync across
-    instances hitting the same account, etc). Used as a safety net specifically
-    for when the local db has no record at all for today: in that case we can't
-    reconstruct trade_count/close_reason reliably, so any live activity blocks
-    further trading for the day out of caution.
+async def _already_traded_today(client: BinanceFuturesClient, symbol: str, network: str) -> bool:
+    """Whether an opening order was filled today when no local day slot exists.
+
+    An overnight position or any still-open order blocks trading regardless of
+    its entry date. A TP/SL fill today for an order opened yesterday does not use
+    today's trade quota.
     """
     positions = await client.get_position_risk(symbol)
     if any(p["symbol"] == symbol and float(p["positionAmt"]) != 0 for p in positions):
@@ -42,8 +40,10 @@ async def _already_traded_today(client: BinanceFuturesClient, symbol: str) -> bo
 
     midnight_beijing = datetime.now(BEIJING_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
     start_ms = int(midnight_beijing.timestamp() * 1000)
-    trades_today = await client.get_user_trades(symbol, limit=50, start_time_ms=start_ms)
-    return len(trades_today) > 0
+    trades_today = await client.get_user_trades(symbol, limit=100, start_time_ms=start_ms)
+    if not trades_today:
+        return False
+    return bool(await _entry_order_ids_for_day(client, symbol, network, start_ms, trades_today))
 
 
 def can_place_new_trade(slot) -> bool:
@@ -62,33 +62,108 @@ def can_place_new_trade(slot) -> bool:
     return True
 
 
-async def _infer_close_reason(client: BinanceFuturesClient, symbol: str, slot) -> str:
-    """Which of stop_loss_price/take_profit_price the position actually closed
-    against. Binance doesn't hand us a clean "this closed via algoId X" signal
-    for closePosition orders, so instead: look at the trade(s) that closed the
-    position (the fill(s) on the opposite side of entry, since filled_at) and
-    compare their average price to the two target prices -- whichever it's
-    closer to is almost certainly what triggered, slippage included."""
+async def _infer_close_reason(client: BinanceFuturesClient, symbol: str, slot,
+                              start_time_ms: int | None = None) -> str:
+    """Identify TP/SL from Binance's triggered algo order, with price-distance
+    inference as a fallback if the order history is unavailable."""
     entry_binance_side = "BUY" if slot["side"] == "LONG" else "SELL"
     exit_side = "SELL" if entry_binance_side == "BUY" else "BUY"
 
     filled_at = slot["filled_at"] or slot["created_at"]
-    start_ms = int(datetime.fromisoformat(filled_at).timestamp() * 1000) - 2000
+    start_ms = start_time_ms or (int(datetime.fromisoformat(filled_at).timestamp() * 1000) - 2000)
 
     try:
         trades = await client.get_user_trades(symbol, limit=50, start_time_ms=start_ms)
     except BinanceAPIError:
         return "UNKNOWN"
 
-    exit_trades = [t for t in trades if t["side"] == exit_side]
+    exit_trades = [t for t in trades if t["side"] == exit_side and t["time"] >= start_ms]
     total_qty = sum(float(t["qty"]) for t in exit_trades)
     if total_qty <= 0:
         return "UNKNOWN"
+
+    exit_order_ids = {str(trade["orderId"]) for trade in exit_trades}
+    for algo_id, reason in (
+        (slot["tp_order_id"], "TAKE_PROFIT"),
+        (slot["sl_order_id"], "STOP_LOSS"),
+    ):
+        if not algo_id:
+            continue
+        try:
+            algo = await client.get_algo_order(algo_id)
+        except BinanceAPIError:
+            continue
+        if str(algo.get("actualOrderId", "")) in exit_order_ids:
+            return reason
 
     avg_exit_price = sum(float(t["price"]) * float(t["qty"]) for t in exit_trades) / total_qty
     dist_to_tp = abs(avg_exit_price - slot["take_profit_price"])
     dist_to_sl = abs(avg_exit_price - slot["stop_loss_price"])
     return "TAKE_PROFIT" if dist_to_tp < dist_to_sl else "STOP_LOSS"
+
+
+async def _entry_order_ids_for_day(client: BinanceFuturesClient, symbol: str, network: str,
+                                   start_time_ms: int, trades: list[dict]) -> set[str]:
+    """Return today's opening order IDs, excluding closes of older positions.
+
+    Reduce-only closes made by this app can be identified from Binance orders.
+    Triggered TP/SL closes are identified by their algo order's actualOrderId.
+    realizedPnl is a fallback for closes that have aged out of order history.
+    """
+    close_order_ids: set[str] = set()
+    prior_slot = db.get_latest_slot_before_today(network)
+    try:
+        now_ms = int(datetime.now().timestamp() * 1000)
+        algo_orders = await client.get_algo_orders(
+            symbol, start_time_ms=now_ms - 6 * 24 * 60 * 60 * 1000, end_time_ms=now_ms
+        )
+        close_order_ids.update(
+            str(order["actualOrderId"])
+            for order in algo_orders
+            if order.get("actualOrderId")
+        )
+    except BinanceAPIError:
+        pass
+
+    if prior_slot and prior_slot["symbol"] == symbol:
+        for algo_id in (prior_slot["sl_order_id"], prior_slot["tp_order_id"]):
+            if not algo_id:
+                continue
+            try:
+                algo = await client.get_algo_order(algo_id)
+                if algo.get("actualOrderId"):
+                    close_order_ids.add(str(algo["actualOrderId"]))
+            except BinanceAPIError:
+                pass
+
+    try:
+        orders = await client.get_all_orders(symbol, start_time_ms=start_time_ms)
+        close_order_ids.update(
+            str(order["orderId"])
+            for order in orders
+            if order.get("reduceOnly") in (True, "true", "TRUE")
+        )
+    except BinanceAPIError:
+        pass
+
+    entry_order_ids = set()
+    for trade in trades:
+        order_id = str(trade["orderId"])
+        if order_id in close_order_ids:
+            continue
+        if float(trade.get("realizedPnl", 0) or 0) != 0:
+            continue
+        entry_order_ids.add(order_id)
+    return entry_order_ids
+
+
+async def _has_live_position_or_orders(client: BinanceFuturesClient, symbol: str) -> bool:
+    positions = await client.get_position_risk(symbol)
+    if any(p["symbol"] == symbol and float(p["positionAmt"]) != 0 for p in positions):
+        return True
+    if await client.get_open_orders(symbol):
+        return True
+    return bool(await client.get_algo_open_orders(symbol))
 
 
 async def place_entry_order(network: str, side: str, order_type: str, price: float | None,
@@ -99,8 +174,12 @@ async def place_entry_order(network: str, side: str, order_type: str, price: flo
     client = get_binance_client(network)
 
     slot = db.get_today_slot(network)
+    active_slot = db.get_latest_active_slot(network)
+    if active_slot is not None:
+        reason = "pending order" if active_slot["status"] == "PENDING" else "open position"
+        raise HTTPException(status_code=409, detail=f"An active {reason} from {active_slot['trade_date']} already exists")
     if slot is None:
-        if await _already_traded_today(client, symbol):
+        if await _already_traded_today(client, symbol, network):
             raise HTTPException(
                 status_code=409,
                 detail="Already traded today (checked live against Binance, no local record)",
@@ -113,6 +192,9 @@ async def place_entry_order(network: str, side: str, order_type: str, price: flo
         else:
             detail = "Already used both of today's two trades"
         raise HTTPException(status_code=409, detail=detail)
+
+    if slot is not None and can_place_new_trade(slot) and await _has_live_position_or_orders(client, symbol):
+        raise HTTPException(status_code=409, detail="An open position or pending order already exists")
 
     if side == "LONG":
         if stop_loss_price >= (price or float("inf")) and order_type == "LIMIT":
@@ -158,7 +240,7 @@ async def place_entry_order(network: str, side: str, order_type: str, price: flo
 
 
 async def cancel_pending_entry(network: str):
-    slot = db.get_today_slot(network)
+    slot = db.get_latest_active_slot(network)
     if slot is None or slot["status"] != "PENDING":
         raise HTTPException(400, "No pending order to cancel")
     client = get_binance_client(network)
@@ -167,7 +249,7 @@ async def cancel_pending_entry(network: str):
     except BinanceAPIError as e:
         if "Unknown order" not in e.body:
             raise HTTPException(502, f"Cancel failed: {e.body}")
-    db.abandon_pending(network)
+    db.abandon_pending_for_date(network, slot["trade_date"])
     return {"status": "cancelled"}
 
 
@@ -187,7 +269,7 @@ async def _place_protective_orders(client, symbol: str, side: str, stop_loss_pri
 
 async def modify_stop_loss_take_profit(network: str, stop_loss_price: float | None,
                                         take_profit_price: float | None):
-    slot = db.get_today_slot(network)
+    slot = db.get_latest_active_slot(network)
     if slot is None or slot["status"] != "FILLED":
         raise HTTPException(400, "No open position to modify")
 
@@ -222,12 +304,12 @@ async def modify_stop_loss_take_profit(network: str, stop_loss_price: float | No
         updates["take_profit_price"] = take_profit_price
 
     if updates:
-        db.update_slot(network, **updates)
+        db.update_slot_for_date(network, slot["trade_date"], **updates)
     return {"status": "updated", **updates}
 
 
 async def close_position_at_market(network: str):
-    slot = db.get_today_slot(network)
+    slot = db.get_latest_active_slot(network)
     if slot is None or slot["status"] != "FILLED":
         raise HTTPException(400, "No open position to close")
 
@@ -251,7 +333,7 @@ async def close_position_at_market(network: str):
             quantity=abs(amt), reduce_only=True,
         )
 
-    db.update_slot(network, status="CLOSED", close_reason="MANUAL")
+    db.update_slot_for_date(network, slot["trade_date"], status="CLOSED", close_reason="MANUAL")
     return {"status": "closed"}
 
 
@@ -265,8 +347,10 @@ async def sync_daily_slot():
     for network in NETWORKS:
         if not settings.is_configured(network):
             continue
-        slot = db.get_today_slot(network)
-        if slot is None or slot["status"] not in ("PENDING", "FILLED"):
+        slot = db.get_latest_active_slot(network)
+        if slot is None:
+            continue
+        if slot["status"] not in ("PENDING", "FILLED"):
             continue
 
         client = get_binance_client(network)
@@ -284,11 +368,11 @@ async def sync_daily_slot():
                     filters["pricePrecision"],
                 )
                 entry_price = float(order.get("avgPrice") or 0) or None
-                db.update_slot(network, status="FILLED", sl_order_id=sl_id, tp_order_id=tp_id,
-                                entry_price=entry_price, filled_at=datetime.now(BEIJING_TZ).isoformat(),
-                                trade_count=slot["trade_count"] + 1)
+                db.update_slot_for_date(network, slot["trade_date"], status="FILLED", sl_order_id=sl_id, tp_order_id=tp_id,
+                                        entry_price=entry_price, filled_at=datetime.now(BEIJING_TZ).isoformat(),
+                                        trade_count=slot["trade_count"] + 1)
             elif order["status"] in ("CANCELED", "EXPIRED", "REJECTED"):
-                db.abandon_pending(network)
+                db.abandon_pending_for_date(network, slot["trade_date"])
 
         elif slot["status"] == "FILLED":
             positions = await client.get_position_risk(symbol)
@@ -302,4 +386,4 @@ async def sync_daily_slot():
                             await client.cancel_algo_order(oid)
                         except BinanceAPIError:
                             pass
-                db.update_slot(network, status="CLOSED", close_reason=close_reason)
+                db.update_slot_for_date(network, slot["trade_date"], status="CLOSED", close_reason=close_reason)

@@ -72,8 +72,8 @@ export interface Kline {
 }
 
 export interface UserTrade {
-  id: number
-  orderId: number
+  id: number | string
+  orderId: number | string
   symbol: string
   side: string
   price: string
@@ -83,4 +83,26 @@ export interface UserTrade {
   commission: string
   commissionAsset: string
   time: number
+}
+
+export interface BinanceTradeRecord {
+  time_utc: string
+  symbol: string
+  side: string
+  price: string
+  qty: string
+  quote_qty: string
+  fee: string
+  fee_asset: string
+  realized_pnl: string
+  trade_id: string
+  order_id: string
+}
+
+export interface BinanceTradeReport {
+  network: 'mainnet' | 'testnet'
+  year: number
+  month: number
+  records: BinanceTradeRecord[]
+  cached: boolean
 }

@@ -12,7 +12,7 @@ router = APIRouter(prefix="/api/orders", tags=["orders"])
 
 @router.get("/slot", dependencies=[Depends(verify_request)])
 async def get_slot(network: str = Depends(get_network)):
-    slot = db.get_today_slot(network)
+    slot = db.get_latest_active_slot(network) or db.get_today_slot(network)
     data = None
     if slot is not None:
         data = dict(slot)
@@ -23,7 +23,7 @@ async def get_slot(network: str = Depends(get_network)):
             pos = next((p for p in positions if p["symbol"] == data["symbol"]), None)
             if pos and float(pos["positionAmt"]) != 0:
                 data["entry_price"] = float(pos["entryPrice"])
-                db.update_slot(network, entry_price=data["entry_price"])
+                db.update_slot_for_date(network, data["trade_date"], entry_price=data["entry_price"])
         # Same backfill for order_price on orders that were already PENDING when that
         # field was added -- their row predates it, so it's stuck NULL until the order
         # fills/cancels. A LIMIT order still resting on the book has a real price on
@@ -34,7 +34,7 @@ async def get_slot(network: str = Depends(get_network)):
             order_price = float(order.get("price") or 0)
             if order_price > 0:
                 data["order_price"] = order_price
-                db.update_slot(network, order_price=order_price)
+                db.update_slot_for_date(network, data["trade_date"], order_price=order_price)
 
     # A local row's trade_count/close_reason are trustworthy (we set them ourselves
     # from live Binance state as things happen), so the two-trades-a-day gate can be
@@ -44,9 +44,12 @@ async def get_slot(network: str = Depends(get_network)):
     if data is None:
         settings = get_settings()
         client = get_binance_client(network)
-        can_place_new_trade = not await trading._already_traded_today(client, settings.symbol)
+        can_place_new_trade = not await trading._already_traded_today(client, settings.symbol, network)
     else:
         can_place_new_trade = trading.can_place_new_trade(data)
+        if can_place_new_trade:
+            client = get_binance_client(network)
+            can_place_new_trade = not await trading._has_live_position_or_orders(client, data["symbol"])
 
     return {"slot": data, "can_place_new_trade": can_place_new_trade}
 

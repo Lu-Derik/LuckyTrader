@@ -165,6 +165,15 @@ class BinanceFuturesClient:
         params = {"symbol": symbol} if symbol else {}
         return await self._request("GET", "/fapi/v1/openOrders", params)
 
+    async def get_all_orders(self, symbol: str, start_time_ms: int | None = None,
+                             end_time_ms: int | None = None, limit: int = 1000) -> list[dict]:
+        params = {"symbol": symbol, "limit": limit}
+        if start_time_ms is not None:
+            params["startTime"] = start_time_ms
+        if end_time_ms is not None:
+            params["endTime"] = end_time_ms
+        return await self._request("GET", "/fapi/v1/allOrders", params)
+
     # ---- Algo (conditional) orders ----
     # Since 2025-12-09, Binance moved conditional order types (STOP_MARKET,
     # TAKE_PROFIT_MARKET, STOP, TAKE_PROFIT, TRAILING_STOP_MARKET) off the classic
@@ -196,6 +205,19 @@ class BinanceFuturesClient:
                 if key in data:
                     return data[key]
         return []
+
+    async def get_algo_orders(self, symbol: str, start_time_ms: int | None = None,
+                              end_time_ms: int | None = None, limit: int = 1000) -> list[dict]:
+        params = {"symbol": symbol, "limit": limit}
+        if start_time_ms is not None:
+            params["startTime"] = start_time_ms
+        if end_time_ms is not None:
+            params["endTime"] = end_time_ms
+        data = await self._request("GET", "/fapi/v1/allAlgoOrders", params)
+        return data if isinstance(data, list) else []
+
+    async def get_algo_order(self, algo_id: int) -> dict:
+        return await self._request("GET", "/fapi/v1/algoOrder", {"algoId": algo_id})
 
     async def get_user_trades(self, symbol: str, limit: int = 100, start_time_ms: int | None = None) -> list[dict]:
         params = {"symbol": symbol, "limit": limit}

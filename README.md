@@ -42,6 +42,32 @@ history. Backend in Python (FastAPI), frontend in React + TypeScript + Tailwind.
   a timestamp window, and a nonce cache (anti-replay) before checking the IP
   whitelist.
 
+## Run locally
+
+Start the backend and frontend in separate terminal windows from the project
+directory:
+
+**Terminal 1 — backend**
+
+```bash
+cd backend
+.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8009
+```
+
+**Terminal 2 — frontend**
+
+```bash
+cd frontend
+npm run dev
+```
+
+Open the local URL printed by Vite, usually <http://localhost:5173>. The frontend
+dev server proxies API requests to the backend on port 8009. If dependencies
+aren't installed yet, follow the Backend setup and Frontend setup sections below.
+In the app's Settings page, configure the terminal's client credentials if they
+aren't already saved in that browser. The app defaults to testnet; check the
+network switch before trading.
+
 ## Backend setup
 
 ```bash

@@ -185,14 +185,14 @@ export default function Trade() {
 
       {!canPlaceNewTrade && !slot && (
         <div className="text-muted text-sm bg-panel-2 border border-border rounded-lg px-3 py-2">
-          今日已经有过交易（在币安查到，但本地没有对应记录，可能是在别处操作的），今天不能再开新仓。
+          Binance 检测到未结束的仓位或挂单，或本地缺少今天的开仓记录。为避免重复开仓，暂不能开新仓。
         </div>
       )}
 
       {slot && (
         <Card>
           <div className="flex items-center justify-between mb-3">
-            <h3 className="font-semibold">今日订单 · {slot.trade_count}/2 笔</h3>
+            <h3 className="font-semibold">订单 · {slot.trade_date} · {slot.trade_count}/2 笔</h3>
             <Badge tone={slot.side === 'LONG' ? 'up' : 'down'}>
               {slot.side} ·{' '}
               {slot.status === 'CLOSED' && slot.close_reason
