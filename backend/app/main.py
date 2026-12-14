@@ -12,6 +12,10 @@ from .config import NETWORKS, get_settings
 from .routers import orders, positions, history, market
 
 logging.basicConfig(level=logging.INFO)
+# HTTPX logs request URLs at INFO, including Binance's signed query strings.
+# Keep application/scheduler logs but suppress those credential-adjacent URLs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger("lucky_trading")
 
 scheduler = AsyncIOScheduler()

@@ -175,7 +175,9 @@ async def _infer_close_reason(client: BinanceFuturesClient, symbol: str, slot,
 
 
 async def _entry_order_ids_for_day(client: BinanceFuturesClient, symbol: str, network: str,
-                                   start_time_ms: int, trades: list[dict]) -> set[str]:
+                                   start_time_ms: int, trades: list[dict],
+                                   orders: list[dict] | None = None,
+                                   algo_orders: list[dict] | None = None) -> set[str]:
     """Return today's opening order IDs, excluding closes of older positions.
 
     Reduce-only closes made by this app can be identified from Binance orders.
@@ -185,9 +187,10 @@ async def _entry_order_ids_for_day(client: BinanceFuturesClient, symbol: str, ne
     close_order_ids: set[str] = set()
     prior_slot = db.get_latest_slot_before_today(network)
     now_ms = int(datetime.now().timestamp() * 1000)
-    algo_orders = await client.get_algo_orders(
-        symbol, start_time_ms=now_ms - 6 * 24 * 60 * 60 * 1000, end_time_ms=now_ms
-    )
+    if algo_orders is None:
+        algo_orders = await client.get_algo_orders(
+            symbol, start_time_ms=now_ms - 6 * 24 * 60 * 60 * 1000, end_time_ms=now_ms
+        )
     close_order_ids.update(
         str(order["actualOrderId"])
         for order in algo_orders
@@ -208,7 +211,8 @@ async def _entry_order_ids_for_day(client: BinanceFuturesClient, symbol: str, ne
     tagged_entry_order_ids: set[str] = set()
     order_times: dict[str, int] = {}
     history_start_ms = max(0, start_time_ms - 6 * 24 * 60 * 60 * 1000)
-    orders = await client.get_all_orders(symbol, start_time_ms=history_start_ms)
+    if orders is None:
+        orders = await client.get_all_orders(symbol, start_time_ms=history_start_ms)
     order_times = {str(order["orderId"]): int(order.get("time") or 0) for order in orders}
     tagged_entry_order_ids.update(
         str(order["orderId"])
@@ -343,10 +347,14 @@ async def _reconcile_missing_active_slot(network: str, client: BinanceFuturesCli
     position = next((row for row in positions if row["symbol"] == symbol), None)
     position_amount = float(position["positionAmt"]) if position else 0.0
     open_orders = await client.get_open_orders(symbol)
-    open_algos = await client.get_algo_open_orders(symbol)
-    filters = await client.get_symbol_filters(symbol)
+    # Algo orders and exchange filters are only needed to rebuild a position.
+    # Avoid those signed requests on every idle reconciliation cycle.
+    open_algos = []
+    filters = None
 
     if position_amount != 0:
+        open_algos = await client.get_algo_open_orders(symbol)
+        filters = await client.get_symbol_filters(symbol)
         entry_trade = await _find_position_entry_trade_from_history(client, symbol, position_amount)
         if entry_trade is not None:
             entry_order_id = int(entry_trade["orderId"])
@@ -412,6 +420,8 @@ async def _reconcile_missing_active_slot(network: str, client: BinanceFuturesCli
                     return db.get_latest_active_slot(network)
 
     # A still-resting entry order has no user trade yet, so find it in openOrders.
+    if open_orders:
+        filters = filters or await client.get_symbol_filters(symbol)
     for order in sorted(open_orders, key=lambda row: row.get("time", 0)):
         metadata = _decode_app_client_order_id(order.get("clientOrderId"), filters["tickSize"])
         if metadata is None:
@@ -459,13 +469,23 @@ async def _reconcile_closed_today_slot(network: str, client: BinanceFuturesClien
     trades = await client.get_user_trades(symbol, limit=1000, start_time_ms=start_ms)
     if not trades:
         return None
-    entry_ids = await _entry_order_ids_for_day(client, symbol, network, start_ms, trades)
-    if not entry_ids:
-        return None
-
     recent_orders = await client.get_all_orders(
         symbol, start_time_ms=max(0, start_ms - 6 * 24 * 60 * 60 * 1000), limit=1000
     )
+    now_ms = int(datetime.now().timestamp() * 1000)
+    try:
+        algo_orders = await client.get_algo_orders(
+            symbol, start_time_ms=max(0, now_ms - 6 * 24 * 60 * 60 * 1000), end_time_ms=now_ms
+        )
+    except BinanceAPIError:
+        algo_orders = []
+    entry_ids = await _entry_order_ids_for_day(
+        client, symbol, network, start_ms, trades,
+        orders=recent_orders, algo_orders=algo_orders,
+    )
+    if not entry_ids:
+        return None
+
     entry_orders = [
         order for order in recent_orders
         if str(order.get("orderId")) in entry_ids
@@ -496,13 +516,6 @@ async def _reconcile_closed_today_slot(network: str, client: BinanceFuturesClien
     if not exit_trades:
         return None
 
-    now_ms = int(datetime.now().timestamp() * 1000)
-    try:
-        algo_orders = await client.get_algo_orders(
-            symbol, start_time_ms=max(0, now_ms - 6 * 24 * 60 * 60 * 1000), end_time_ms=now_ms
-        )
-    except BinanceAPIError:
-        algo_orders = []
     exit_ids = {str(trade["orderId"]) for trade in exit_trades}
     triggered = [algo for algo in algo_orders if str(algo.get("actualOrderId", "")) in exit_ids]
     reason = None
