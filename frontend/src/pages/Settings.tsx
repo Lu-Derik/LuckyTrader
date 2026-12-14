@@ -145,7 +145,7 @@ export default function Settings() {
             }`}
           >
             <span
-              className={`absolute top-0.5 w-5 h-5 rounded-full bg-white border border-black/10 shadow-sm transition-[left] ${
+              className={`absolute inset-y-0 my-auto w-5 h-5 rounded-full bg-white border border-black/10 shadow-sm transition-[left] ${
                 alertConfig.enabled ? 'left-[22px]' : 'left-0.5'
               }`}
             />
