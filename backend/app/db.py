@@ -60,6 +60,23 @@ def init_db():
             if column not in existing_cols:
                 conn.execute(ddl)
 
+        # A previous cross-day rollover implementation copied an overnight
+        # position into the closing day, reusing the same Binance entry order ID.
+        # An exchange order can only represent one entry, so retain its first
+        # (placement-day) row and discard any later duplicate bookkeeping rows.
+        conn.execute(
+            """
+            DELETE FROM daily_slot
+            WHERE entry_order_id IS NOT NULL
+              AND rowid NOT IN (
+                  SELECT MIN(rowid)
+                  FROM daily_slot
+                  WHERE entry_order_id IS NOT NULL
+                  GROUP BY network, entry_order_id
+              )
+            """
+        )
+
         conn.commit()
 
 
