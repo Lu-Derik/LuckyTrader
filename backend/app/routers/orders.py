@@ -12,6 +12,7 @@ router = APIRouter(prefix="/api/orders", tags=["orders"])
 
 @router.get("/slot", dependencies=[Depends(verify_request)])
 async def get_slot(network: str = Depends(get_network)):
+    await trading.reconcile_network_state(network)
     slot = db.get_latest_active_slot(network) or db.get_today_slot(network)
     data = None
     if slot is not None:

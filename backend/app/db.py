@@ -100,6 +100,14 @@ def get_today_slot(network: str) -> sqlite3.Row | None:
         return row
 
 
+def get_slot_for_date(network: str, trade_date: str) -> sqlite3.Row | None:
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT * FROM daily_slot WHERE trade_date = ? AND network = ?",
+            (trade_date, network),
+        ).fetchone()
+
+
 def get_latest_active_slot(network: str) -> sqlite3.Row | None:
     with get_conn() as conn:
         return conn.execute(
@@ -168,6 +176,47 @@ def create_slot(network: str, symbol: str, side: str, entry_order_id: int, stop_
              quantity, order_price, now, now),
         )
         conn.commit()
+
+
+def upsert_slot_from_exchange(slot: dict) -> bool:
+    """Materialize a slot reconstructed from Binance on another app instance.
+
+    Keep the larger daily count if this SQLite file already has history for the
+    same date. Never replace a different active entry on that date.
+    """
+    now = datetime.now(BEIJING_TZ).isoformat()
+    fields = (
+        "trade_date", "network", "symbol", "side", "status", "entry_order_id",
+        "sl_order_id", "tp_order_id", "stop_loss_price", "take_profit_price",
+        "quantity", "order_price", "entry_price", "filled_at", "trade_count",
+        "close_reason", "created_at",
+    )
+    values = {key: slot.get(key) for key in fields}
+    values["updated_at"] = now
+    with get_conn() as conn:
+        existing = conn.execute(
+            "SELECT entry_order_id, status, trade_count FROM daily_slot WHERE trade_date = ? AND network = ?",
+            (values["trade_date"], values["network"]),
+        ).fetchone()
+        if (existing and existing["status"] in ("PENDING", "FILLED")
+                and str(existing["entry_order_id"]) != str(values["entry_order_id"])):
+            return False
+        if existing:
+            values["trade_count"] = max(values["trade_count"] or 0, existing["trade_count"] or 0)
+        columns = ", ".join(fields + ("updated_at",))
+        placeholders = ", ".join("?" for _ in fields + ("updated_at",))
+        updates = ", ".join(
+            f"{key} = excluded.{key}" for key in fields if key not in ("trade_date", "network", "trade_count", "created_at")
+        )
+        updates += ", trade_count = MAX(daily_slot.trade_count, excluded.trade_count)"
+        updates += ", updated_at = excluded.updated_at"
+        conn.execute(
+            f"INSERT INTO daily_slot ({columns}) VALUES ({placeholders}) "
+            f"ON CONFLICT(trade_date, network) DO UPDATE SET {updates}",
+            [values[key] for key in fields + ("updated_at",)],
+        )
+        conn.commit()
+    return True
 
 
 def update_slot_for_date(network: str, trade_date: str, **fields):

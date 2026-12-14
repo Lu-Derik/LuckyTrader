@@ -137,7 +137,7 @@ class BinanceFuturesClient:
     async def place_order(self, symbol: str, side: str, order_type: str, quantity: float | None = None,
                            price: float | None = None, stop_price: float | None = None,
                            reduce_only: bool = False, close_position: bool = False,
-                           time_in_force: str = "GTC") -> dict:
+                           time_in_force: str = "GTC", client_order_id: str | None = None) -> dict:
         params = {"symbol": symbol, "side": side, "type": order_type}
         if quantity is not None:
             params["quantity"] = quantity
@@ -146,6 +146,8 @@ class BinanceFuturesClient:
             params["timeInForce"] = time_in_force
         if stop_price is not None:
             params["stopPrice"] = stop_price
+        if client_order_id:
+            params["newClientOrderId"] = client_order_id
         if close_position:
             params["closePosition"] = "true"
         elif reduce_only:
@@ -181,7 +183,7 @@ class BinanceFuturesClient:
     # now rejects them with -4120. Entry orders (MARKET/LIMIT) are unaffected and
     # still go through place_order()/cancel_order()/get_order() above.
     async def place_algo_order(self, symbol: str, side: str, order_type: str, trigger_price: float,
-                                close_position: bool = True) -> dict:
+                                close_position: bool = True, client_algo_id: str | None = None) -> dict:
         params = {
             "algoType": "CONDITIONAL",
             "symbol": symbol,
@@ -191,6 +193,8 @@ class BinanceFuturesClient:
         }
         if close_position:
             params["closePosition"] = "true"
+        if client_algo_id:
+            params["clientAlgoId"] = client_algo_id
         return await self._request("POST", "/fapi/v1/algoOrder", params)
 
     async def cancel_algo_order(self, algo_id: int) -> dict:
@@ -216,13 +220,22 @@ class BinanceFuturesClient:
         data = await self._request("GET", "/fapi/v1/allAlgoOrders", params)
         return data if isinstance(data, list) else []
 
-    async def get_algo_order(self, algo_id: int) -> dict:
-        return await self._request("GET", "/fapi/v1/algoOrder", {"algoId": algo_id})
+    async def get_algo_order(self, algo_id: int | None = None,
+                             client_algo_id: str | None = None) -> dict:
+        params = {}
+        if algo_id is not None:
+            params["algoId"] = algo_id
+        if client_algo_id is not None:
+            params["clientAlgoId"] = client_algo_id
+        return await self._request("GET", "/fapi/v1/algoOrder", params)
 
-    async def get_user_trades(self, symbol: str, limit: int = 100, start_time_ms: int | None = None) -> list[dict]:
+    async def get_user_trades(self, symbol: str, limit: int = 100, start_time_ms: int | None = None,
+                              end_time_ms: int | None = None) -> list[dict]:
         params = {"symbol": symbol, "limit": limit}
         if start_time_ms is not None:
             params["startTime"] = start_time_ms
+        if end_time_ms is not None:
+            params["endTime"] = end_time_ms
         return await self._request("GET", "/fapi/v1/userTrades", params)
 
     async def get_income_history(self, symbol: str, limit: int = 200) -> list[dict]:

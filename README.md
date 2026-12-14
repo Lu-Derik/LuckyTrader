@@ -132,6 +132,13 @@ live SQLite db on the server -- those are configured once directly on the server
 (see `deploy/luckytrading-backend.service` and `deploy/nginx-luckytrading.conf` for
 the systemd unit and nginx config it expects to already be in place there).
 
+Local and VPS backends each keep their own SQLite file. Binance order, position,
+trade, and conditional-order data is the shared source of truth: each backend
+reconciles active orders and today's trade slot from Binance on page refresh and in the background.
+App entry orders carry a client ID with the side and SL/TP prices, so another
+instance can recover a pending or filled order and its entry date. Both instances
+must use API credentials for the same Binance account and network.
+
 To whitelist a new terminal against the deployed server, `deploy/add_client.sh`
 does the full local-to-server round trip in one step (generate a keypair, add it
 to `backend/clients.json`, push the updated whitelist to the server -- no backend
