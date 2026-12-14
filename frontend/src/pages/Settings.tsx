@@ -40,16 +40,19 @@ export default function Settings() {
 
   const toggleAlertEnabled = async () => {
     const enabling = !alertConfig.enabled
-    if (enabling) {
-      unlockAudio()
-      const granted = await requestNotificationPermission()
-      setNotifyPermission('Notification' in window ? Notification.permission : 'unsupported')
-      if (!granted && !navigator.vibrate) {
-        // Neither notification nor vibration available -- sound is still the
-        // fallback, so this isn't fatal, just worth letting the user know.
-      }
-    }
+    // Persist the switch immediately. Notification permission is optional for
+    // price alerts, and a browser permission prompt may be delayed or rejected.
     updateAlertConfig({ enabled: enabling })
+    if (!enabling) return
+
+    unlockAudio()
+    try {
+      await requestNotificationPermission()
+      setNotifyPermission('Notification' in window ? Notification.permission : 'unsupported')
+    } catch {
+      // Keep alerts enabled; sound (and vibration where supported) still work.
+      setNotifyPermission('unsupported')
+    }
   }
 
   const testAlert = () => {
@@ -134,13 +137,16 @@ export default function Settings() {
           <button
             type="button"
             onClick={toggleAlertEnabled}
-            className={`w-11 h-6 rounded-full transition relative shrink-0 ${
+            role="switch"
+            aria-checked={alertConfig.enabled}
+            aria-label="启用价格预警"
+            className={`w-11 h-6 p-0 overflow-hidden rounded-full transition-colors relative shrink-0 ${
               alertConfig.enabled ? 'bg-accent' : 'bg-panel-2 border border-border'
             }`}
           >
             <span
-              className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${
-                alertConfig.enabled ? 'translate-x-5' : 'translate-x-0.5'
+              className={`absolute top-0.5 w-5 h-5 rounded-full bg-white border border-black/10 shadow-sm transition-[left] ${
+                alertConfig.enabled ? 'left-[22px]' : 'left-0.5'
               }`}
             />
           </button>

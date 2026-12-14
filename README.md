@@ -35,9 +35,13 @@ history. Backend in Python (FastAPI), frontend in React + TypeScript + Tailwind.
   generated Fernet key (`backend/master.key`, never committed) and stored encrypted
   in `backend/.env`. Run `python scripts/setup_secrets.py` to set them.
 - **Client auth**: every terminal (phone, laptop, ...) gets its own ECDSA P-256
-  keypair. The public key + an IP whitelist go into `backend/clients.json` on the
-  server; the private key stays in that terminal's browser (`localStorage`) and is
-  never transmitted. Every API request is signed
+  keypair and unique client ID. The public key + an IP whitelist go into
+  `backend/clients.json` on the server; the private key PEM is saved in that
+  browser's `localStorage` under `lucky_trading_credentials` and is never sent to
+  the server. The PEM in localStorage is not encrypted; the Settings page only
+  masks it visually. Web Crypto also imports it as a non-extractable key for
+  request signing. Browser storage is per device, browser profile, and website
+  origin, so configure each device separately. Every API request is signed
   (`method\npath\ntimestamp\nnonce\nbody`) and the server verifies the signature,
   a timestamp window, and a nonce cache (anti-replay) before checking the IP
   whitelist.
@@ -126,8 +130,9 @@ the `systemd` service -- run it after any change:
 ./deploy/deploy.sh
 ```
 
-Edit the `SERVER` / `REMOTE_DIR` / `HEALTH_URL` variables at the top of the script
-for your own server. It never touches `.env`, `master.key`, `clients.json`, or the
+Set `SERVER` / `REMOTE_DIR` / `HEALTH_URL` in the ignored local file
+`deploy/config.sh` (copy `deploy/config.sh.example` first if needed). It never
+touches `.env`, `master.key`, `clients.json`, or the
 live SQLite db on the server -- those are configured once directly on the server
 (see `deploy/luckytrading-backend.service` and `deploy/nginx-luckytrading.conf` for
 the systemd unit and nginx config it expects to already be in place there).
@@ -148,6 +153,18 @@ restart needed, `clients.json` is read fresh on every request):
 ./deploy/add_client.sh my-ipad                   # any IP (mobile/dynamic)
 ./deploy/add_client.sh office-pc 203.0.113.10    # locked to one IP
 ```
+
+Use a different client ID for each device. With no IP argument, the new client
+is allowed from any IP (`"*"`), which is useful for phones and changing networks.
+The script creates `backend/<client-id>_private_key.pem` locally, registers that
+device's public key in `backend/clients.json`, then copies the updated file to
+`<REMOTE_DIR>/backend/clients.json` on the VPS. It does not restart the backend.
+On the new device, open **Settings** and enter the client ID, the app URL (for
+example, `https://lucky.unibuy.fun`), and the contents of the generated PEM file.
+Transfer the PEM securely and delete the local copy after setup. Each device can
+use the same server while switching between mainnet and testnet; the terminal key
+is not tied to either Binance network. If a device is lost, remove its client
+entry from `backend/clients.json` and sync the file to revoke it.
 
 ## Notes
 
